@@ -237,6 +237,36 @@ test('a web view that answers window.open with the page\'s own window signs in t
   assert.deepEqual(store.read(), { account: 'openrouter', key: 'sk-or-1' });
 });
 
+// Flutter's webview_flutter turns multiple windows on for every WebView it creates, and its onCreateWindow loads
+// the new window's first address in the page's own WebView. `window.open` answers a new window there, not the
+// page's own, and the sign in that the popup would hold replaces the page instead.
+const FLUTTER_WEBVIEW = 'Mozilla/5.0 (Linux; Android 12; DE2118 Build/SKQ1.210216.001; wv) AppleWebKit/537.36 '
+  + '(KHTML, like Gecko) Version/4.0 Chrome/159.0.8154.107 Mobile Safari/537.36';
+
+test('an Android web view that opens windows in the page itself signs in through the page itself', async () => {
+  const browser = installBrowser({ href: `${ORIGIN}/books` });
+  const navigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  Object.defineProperty(globalThis, 'navigator', { value: { userAgent: FLUTTER_WEBVIEW }, configurable: true });
+  try {
+    const store = new WebAccountStore(mapStorage());
+    await source(store).web.signIn('openrouter');
+    // The sign in's address replaces the page in the web view, which hides it.
+    window.dispatchEvent(new Event('pagehide'));
+    assert.equal(browser.popups.length, 0, 'no window is opened for the sign in');
+    assert.equal(browser.assigned.length, 1, 'the page keeps its sign in and goes to the provider itself');
+    const authorize = new URL(browser.assigned[0]);
+    assert.equal(authorize.origin, 'https://openrouter.ai');
+
+    location.href = `${authorize.searchParams.get('callback_url')}?code=code-7`;
+    const returned = source(store);
+    assert.equal(returned.web.takeCallback(), 'redirect');
+    await until(returned.changes, 'connected');
+    assert.deepEqual(store.read(), { account: 'openrouter', key: 'sk-or-1' });
+  } finally {
+    Object.defineProperty(globalThis, 'navigator', navigator!);
+  }
+});
+
 test('a new sign in clears the key page, and a TensorPass sign out revokes its token with no key page', async () => {
   const browser = installBrowser({ href: `${ORIGIN}/` });
   const calls: string[] = [];
